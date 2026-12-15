@@ -13,8 +13,51 @@ const roleMiddleware = require('./middleware/role');
 const MataKuliah = require('./models/mataKuliah');
 const Pertemuan = require('./models/pertemuan');
 const KRS = require('./models/krs');
+const Berita = require('./models/berita');
+const multer = require('multer');
+const path = require('path');
+const fs = require('fs');
 
 var app = express();
+
+const uploadDir = path.join(__dirname, 'uploads', 'berita');
+
+fs.mkdirSync(uploadDir, { recursive: true });
+
+app.use('/uploads', express.static(
+    path.join(__dirname, 'uploads')
+));
+
+const storageBerita = multer.diskStorage({
+    destination: (req, file, cb) => {
+        cb(null, uploadDir);
+    },
+    filename: (req, file, cb) => {
+        const ext = path.extname(file.originalname).toLowerCase();
+        const namaFile = `berita-${Date.now()}${ext}`;
+        cb(null, namaFile);
+    }
+});
+
+const uploadBerita = multer({
+    storage: storageBerita,
+    limits: {
+        fileSize: 5 * 1024 * 1024
+    },
+    fileFilter: (req, file, cb) => {
+        const tipeDiizinkan = [
+            'image/jpeg',
+            'image/png',
+            'image/webp'
+        ];
+
+        if (tipeDiizinkan.includes(file.mimetype)) {
+            cb(null, true);
+        } else {
+            cb(new Error('Format gambar harus JPG, PNG, atau WebP'));
+        }
+    }
+});
 
 mongoose.connect(process.env.MONGO_URI)
     .then(() => {
@@ -808,6 +851,167 @@ app.get('/mahasiswa/mata-kuliah/:mataKuliahId/pertemuan', authMiddleware, roleMi
         });
     }
 });
+
+app.get('/berita', async (req, res) => {
+    try {
+        const berita = await Berita.find()
+            .sort({ tanggalPublikasi: -1 });
+
+        res.json(berita);
+    } catch (error) {
+        res.status(500).json({
+            message: 'Gagal mengambil data berita',
+            error: error.message
+        });
+    }
+});
+
+app.get('/berita/:id', async (req, res) => {
+    try {
+        const berita = await Berita.findById(req.params.id);
+
+        if (!berita) {
+            return res.status(404).json({
+                message: 'Berita tidak ditemukan'
+            });
+        }
+
+        res.json(berita);
+    } catch (error) {
+        res.status(500).json({
+            message: 'Gagal mengambil detail berita',
+            error: error.message
+        });
+    }
+});
+
+app.post('/admin/berita',
+    authMiddleware,
+    roleMiddleware('admin'),
+    async (req, res) => {
+        try {
+            const {
+                judul,
+                ringkasan,
+                isi,
+                gambar,
+                penulis
+            } = req.body;
+
+            if (!judul || !ringkasan || !isi || !penulis) {
+                return res.status(400).json({
+                    message: 'Judul, ringkasan, isi, dan penulis wajib diisi'
+                });
+            }
+
+            const beritaBaru = new Berita({
+                judul,
+                ringkasan,
+                isi,
+                gambar,
+                penulis
+            });
+
+            await beritaBaru.save();
+
+            res.status(201).json({
+                message: 'Berita berhasil ditambahkan',
+                data: beritaBaru
+            });
+        } catch (error) {
+            res.status(500).json({
+                message: 'Gagal menambahkan berita',
+                error: error.message
+            });
+        }
+    }
+);
+
+app.put('/admin/berita/:id',
+    authMiddleware,
+    roleMiddleware('admin'),
+    async (req, res) => {
+        try {
+            const berita = await Berita.findByIdAndUpdate(
+                req.params.id,
+                req.body,
+                {
+                    new: true,
+                    runValidators: true
+                }
+            );
+
+            if (!berita) {
+                return res.status(404).json({
+                    message: 'Berita tidak ditemukan'
+                });
+            }
+
+            res.json({
+                message: 'Berita berhasil diperbarui',
+                data: berita
+            });
+        } catch (error) {
+            res.status(500).json({
+                message: 'Gagal memperbarui berita',
+                error: error.message
+            });
+        }
+    }
+);
+
+app.delete('/admin/berita/:id',
+    authMiddleware,
+    roleMiddleware('admin'),
+    async (req, res) => {
+        try {
+            const berita = await Berita.findByIdAndDelete(
+                req.params.id
+            );
+
+            if (!berita) {
+                return res.status(404).json({
+                    message: 'Berita tidak ditemukan'
+                });
+            }
+
+            res.json({
+                message: 'Berita berhasil dihapus'
+            });
+        } catch (error) {
+            res.status(500).json({
+                message: 'Gagal menghapus berita',
+                error: error.message
+            });
+        }
+    }
+);
+
+app.post(
+    '/admin/berita/upload-image',
+    authMiddleware,
+    roleMiddleware('admin'),
+    (req, res) => {
+        uploadBerita.single('gambar')(req, res, (error) => {
+            if (error) {
+                return res.status(400).json({
+                    message: error.message
+                });
+            }
+
+            if (!req.file) {
+                return res.status(400).json({
+                    message: 'Silakan pilih gambar terlebih dahulu'
+                });
+            }
+
+            res.status(201).json({
+                message: 'Gambar berhasil diunggah',
+                gambar: `/uploads/berita/${req.file.filename}`
+            });
+        });
+    }
+);
 
 app.listen(3000, () => {
     console.log('Server is running on port 3000');
